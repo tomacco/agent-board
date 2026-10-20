@@ -166,6 +166,8 @@ struct Puff: View {
 
 struct ServersTile: View {
     let mc: Board
+    @State private var open: Set<String> = []
+    @State private var listHeight: CGFloat = 0
 
     // One row per project; a project often serves several ports (a deck build spawns many).
     var groups: [(name: String, servers: [Server])] {
@@ -185,7 +187,14 @@ struct ServersTile: View {
                 if mc.servers.isEmpty {
                     Text("Nothing served from ~").font(.subheadline).foregroundStyle(.secondary)
                 }
-                ForEach(groups, id: \.name) { g in row(g.name, g.servers) }
+                // Projects start collapsed; past ~360pt the list scrolls instead of growing off screen.
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(groups, id: \.name) { g in row(g.name, g.servers) }
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
+                }
+                .frame(height: min(listHeight, 360))
                 if !mc.servers.isEmpty {
                     Text("Click a port to open · right-click to stop").font(.caption2).foregroundStyle(.tertiary)
                 }
@@ -195,14 +204,22 @@ struct ServersTile: View {
 
     func row(_ name: String, _ servers: [Server]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text(name).font(.callout.weight(.medium)).lineLimit(1)
-                if let t = servers.first(where: { !$0.title.isEmpty })?.title {
-                    Text(t).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Button { if open.contains(name) { open.remove(name) } else { open.insert(name) } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(open.contains(name) ? 90 : 0))
+                    Text(name).font(.callout.weight(.medium)).lineLimit(1)
+                    if let t = servers.first(where: { !$0.title.isEmpty })?.title {
+                        Text(t).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer()
+                    Text(verbatim: "\(servers.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .help(servers[0].cwd.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-            FlowRow(servers) { s in
+            if open.contains(name) { FlowRow(servers) { s in
                 Button { NSWorkspace.shared.open(URL(string: "http://localhost:\(s.port)")!) } label: {
                     Text(verbatim: ":\(s.port)").font(.system(.caption, design: .monospaced))
                         .padding(.horizontal, 8).padding(.vertical, 3)
@@ -211,7 +228,7 @@ struct ServersTile: View {
                 .buttonStyle(.plain)
                 .help(s.title.isEmpty ? s.cmd : s.title)
                 .contextMenu { Button("Stop \(s.cmd) (pid \(s.pid))") { mc.kill(s) } }
-            }
+            } }
         }
         .padding(.vertical, 2)
     }
