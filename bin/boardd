@@ -6,6 +6,7 @@ FLAG=${BOARD_FLAG:-$HOME/.agent-board/hands-off}
 BLOCK=${BOARD_BLOCK:-'say|afplay|uidriver|cliclick'}
 LOG=${BOARD_LOG:-$HOME/Library/Logs/boardd.log}
 uid=$(id -u)
+zmodload zsh/zselect  # builtin sleep: /bin/sleep would fork 4 times a second
 while true; do
   if [[ -e $FLAG ]]; then
     for p in $(/usr/bin/pgrep -U $uid -x "$BLOCK"); do
@@ -13,5 +14,5 @@ while true; do
       /bin/kill -9 $p 2>/dev/null
     done
   fi
-  sleep 0.25
+  zselect -t 25
 done
