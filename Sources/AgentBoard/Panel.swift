@@ -195,7 +195,19 @@ struct DistillTile: View {
                 .onTapGesture { NSWorkspace.shared.open(DistillStatus.dir) }
                 .help("Open the job's runs and logs")
                 if let p = d.pending {
-                    line("tray.full", "\(p.total.ready) ready · \(p.total.waiting) still active", profiles(p))
+                    // Pending = will be distilled: ready now, or waiting for the conversation to go quiet.
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(verbatim: "\(p.total.ready + p.total.waiting)").font(.title2.weight(.semibold).monospacedDigit())
+                        Text("pending").font(.callout)
+                        Spacer(minLength: 4)
+                        Text("\(p.total.ready) ready · \(p.total.waiting) still active").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .help(profiles(p))
+                }
+                if let c = d.totals?.cost, c.n > 0, let median = c.median, let mean = c.mean {
+                    line("dollarsign.circle", "median \(money(median)) · avg \(money(mean)) per run",
+                         "\(c.n) runs · \(money(c.total))")
+                        .help(costHelp(c))
                 }
                 if let n = d.pending?.total.parked, n > 0 {
                     line("exclamationmark.octagon", "\(n) parked after repeated failures", "needs a look").foregroundStyle(.red)
@@ -204,7 +216,7 @@ struct DistillTile: View {
                     line("xmark.circle", e, nil).foregroundStyle(.red)
                 }
                 if let t = d.totals, t.since != nil {
-                    line("sum", "\(t.distilled) distilled · \(t.skipped) skipped · \(money(t.costUsd))",
+                    line("sum", "\(t.distilled) distilled · \(t.skipped) skipped · \(t.failed) failed",
                          DistillStatus.date(t.since).map { "since " + $0.formatted(.dateTime.day().month()) })
                 }
             }
@@ -226,8 +238,17 @@ struct DistillTile: View {
     }
 
     func profiles(_ p: DistillStatus.Pending) -> String {
-        let se = p.byProfile["se"]?.ready ?? 0, personal = p.byProfile["personal"]?.ready ?? 0
-        return "claude-se \(se) · claude \(personal)"
+        func n(_ k: String) -> Int { (p.byProfile[k]?.ready ?? 0) + (p.byProfile[k]?.waiting ?? 0) }
+        return "Pending: claude-se \(n("se")) · claude \(n("personal"))"
+    }
+
+    // claude-se is gateway spend; claude is the CLI's figure for the Anthropic login, not a bill.
+    func costHelp(_ c: DistillStatus.Cost) -> String {
+        let rows = [("se", "claude-se"), ("personal", "claude")].compactMap { key, name -> String? in
+            guard let s = c.byProfile?[key], s.n > 0, let med = s.median, let avg = s.mean else { return nil }
+            return "\(name): \(s.n) runs, median \(money(med)), avg \(money(avg)), max \(money(s.max ?? 0)), total \(money(s.total))"
+        }
+        return (rows + ["claude is the CLI's cost figure on the Anthropic login, not a bill"]).joined(separator: "\n")
     }
 
     func line(_ symbol: String, _ text: String, _ detail: String?) -> some View {

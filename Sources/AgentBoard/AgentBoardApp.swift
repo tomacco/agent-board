@@ -38,7 +38,9 @@ struct DistillStatus: Decodable {
     struct Pending: Decodable { let total: Counts; let byProfile: [String: Counts] }
     struct Run: Decodable { let started: String?; let ended: String?; let distilled, skipped, failed: Int; let costUsd: Double?; let errors: [String]? }
     struct Current: Decodable { let profile: String; let started: String? }
-    struct Totals: Decodable { let since: String?; let distilled, skipped, failed: Int; let costUsd: Double }
+    struct Stats: Decodable { let n: Int; let total: Double; let mean, median, max: Double? }
+    struct Cost: Decodable { let n: Int; let total: Double; let mean, median, max: Double?; let byProfile: [String: Stats]? }
+    struct Totals: Decodable { let since: String?; let distilled, skipped, failed: Int; let costUsd: Double; let cost: Cost? }
     let state: String
     let updated: String?
     let nextCheck: String?
