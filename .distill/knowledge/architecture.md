@@ -26,5 +26,7 @@ staleness_threshold: 90
   confidence: validated
 
 ## State on disk
+- The Distill tile only reads `~/.aura-distill/data/auto/status.json` (written by the owner's local aura-distill auto job) and is hidden when the file is absent. evidence: AgentBoardApp.swift#DistillStatus
+  confidence: provisional
 - `~/.agent-board/hands-off`; logs `~/Library/Logs/boardd.log`. Info.plist key `BoardRoot` points the app at the checkout (scripts run live from the repo). evidence: build.sh, AgentBoardApp.swift
   confidence: validated

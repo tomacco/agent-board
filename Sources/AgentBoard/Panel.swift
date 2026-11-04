@@ -33,6 +33,7 @@ struct Panel: View {
             VStack(spacing: 10) {
                 HandsOffTile(mc: mc)
                 CaffeineTile(mc: mc)
+                if let d = mc.distill { DistillTile(mc: mc, d: d) }
                 ServersTile(mc: mc)
             }
         }
@@ -162,6 +163,88 @@ struct Puff: View {
             .opacity(up ? 0 : 0.95)
             .onAppear { withAnimation(.easeOut(duration: 2.4).repeatForever(autoreverses: false).delay(delay)) { up = true } }
     }
+}
+
+// The aura-distill auto job: what it did last and what is waiting. Read-only; the job runs from launchd.
+struct DistillTile: View {
+    let mc: Board
+    let d: DistillStatus
+
+    var running: Bool {
+        // A crashed job can leave "running" behind; past its own time budget it is not running anymore.
+        d.state == "running" && (DistillStatus.date(d.updated).map { Date().timeIntervalSince($0) < 3600 } ?? false)
+    }
+    var trouble: Bool { (d.pending?.total.parked ?? 0) > 0 || (d.lastRun?.failed ?? 0) > 0 }
+
+    var body: some View {
+        Tile {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) {
+                    Glyph(symbol: trouble ? "exclamationmark.triangle" : "books.vertical", on: running || trouble,
+                          tint: trouble ? .red : .accentColor)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Distill").font(.headline)
+                        Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer()
+                    Button { mc.rescanDistill() } label: { Image(systemName: "arrow.clockwise") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary).disabled(mc.distillScanning)
+                        .help("Rescan transcripts")
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { NSWorkspace.shared.open(DistillStatus.dir) }
+                .help("Open the job's runs and logs")
+                if let p = d.pending {
+                    line("tray.full", "\(p.total.ready) ready · \(p.total.waiting) still active", profiles(p))
+                }
+                if let n = d.pending?.total.parked, n > 0 {
+                    line("exclamationmark.octagon", "\(n) parked after repeated failures", "needs a look").foregroundStyle(.red)
+                }
+                if let e = d.lastRun?.errors?.first, (d.lastRun?.failed ?? 0) > 0 {
+                    line("xmark.circle", e, nil).foregroundStyle(.red)
+                }
+                if let t = d.totals, t.since != nil {
+                    line("sum", "\(t.distilled) distilled · \(t.skipped) skipped · \(money(t.costUsd))",
+                         DistillStatus.date(t.since).map { "since " + $0.formatted(.dateTime.day().month()) })
+                }
+            }
+        }
+    }
+
+    var subtitle: String {
+        if running, let c = d.current {
+            return "Distilling a \(c.profile == "se" ? "claude-se" : "claude") conversation"
+        }
+        var parts: [String] = []
+        if let r = d.lastRun, let end = DistillStatus.date(r.ended) {
+            parts.append("Last run \(when(end)): \(r.distilled) distilled" + (r.failed > 0 ? ", \(r.failed) failed" : ""))
+        } else {
+            parts.append("No run yet")
+        }
+        if let next = DistillStatus.date(d.nextCheck), next > Date() { parts.append("next \(when(next))") }
+        return parts.joined(separator: " · ")
+    }
+
+    func profiles(_ p: DistillStatus.Pending) -> String {
+        let se = p.byProfile["se"]?.ready ?? 0, personal = p.byProfile["personal"]?.ready ?? 0
+        return "claude-se \(se) · claude \(personal)"
+    }
+
+    func line(_ symbol: String, _ text: String, _ detail: String?) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol).font(.caption).frame(width: 16)
+            Text(text).font(.callout).lineLimit(1)
+            Spacer(minLength: 4)
+            if let detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+        }
+    }
+
+    func when(_ date: Date) -> String {
+        Calendar.current.isDateInToday(date) ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+    }
+
+    func money(_ usd: Double) -> String { String(format: "$%.2f", usd) }
 }
 
 struct ServersTile: View {

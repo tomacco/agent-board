@@ -210,6 +210,7 @@ enum Preview {
     static func show() {
         let mc = Board.shared
         mc.servers = Server.parse(sh(Board.root + "/bin/servers"))
+        mc.distill = DistillStatus.read()
         let view = VStack(alignment: .leading, spacing: 20) {
             Pill(mc: mc).scaleEffect(3, anchor: .topLeading).frame(width: 600, height: 70, alignment: .topLeading)
             Panel(mc: mc)

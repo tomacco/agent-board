@@ -32,6 +32,34 @@ struct Caffeine {
     let total: Int? // the -t it was started with, to show which preset is on
 }
 
+// The aura-distill auto job (distill-auto.py) writes this file on every check; the tile only reads it.
+struct DistillStatus: Decodable {
+    struct Counts: Decodable { var ready = 0, waiting = 0, trivial = 0, parked = 0, old = 0 }
+    struct Pending: Decodable { let total: Counts; let byProfile: [String: Counts] }
+    struct Run: Decodable { let started: String?; let ended: String?; let distilled, skipped, failed: Int; let costUsd: Double?; let errors: [String]? }
+    struct Current: Decodable { let profile: String; let started: String? }
+    struct Totals: Decodable { let since: String?; let distilled, skipped, failed: Int; let costUsd: Double }
+    let state: String
+    let updated: String?
+    let nextCheck: String?
+    let pending: Pending?
+    let lastRun: Run?
+    let current: Current?
+    let totals: Totals?
+
+    static let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".aura-distill/data/auto")
+    static let tool = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".aura-distill/tools/distill-auto.py").path
+
+    static func read() -> DistillStatus? {
+        guard let data = try? Data(contentsOf: dir.appendingPathComponent("status.json")) else { return nil }
+        let d = JSONDecoder()
+        d.keyDecodingStrategy = .convertFromSnakeCase
+        return try? d.decode(DistillStatus.self, from: data)
+    }
+
+    static func date(_ s: String?) -> Date? { s.flatMap { ISO8601DateFormatter().date(from: $0) } }
+}
+
 @Observable
 final class Board {
     static let shared = Board()
@@ -44,6 +72,8 @@ final class Board {
     var enforcerRunning = true
     var caffeine: Caffeine?
     var servers: [Server] = []
+    var distill: DistillStatus?
+    var distillScanning = false
     private var timer: Timer?
     private var serverTimer: Timer?
 
@@ -69,7 +99,18 @@ final class Board {
         let script = Self.root + "/bin/servers"
         DispatchQueue.global().async {
             let rows = Server.parse(sh(script))
-            DispatchQueue.main.async { self.servers = rows }
+            let distill = DistillStatus.read()
+            DispatchQueue.main.async { self.servers = rows; self.distill = distill }
+        }
+    }
+
+    // Rescan on demand (the job itself rescans every hour). The scan only reads transcripts.
+    func rescanDistill() {
+        distillScanning = true
+        DispatchQueue.global().async {
+            _ = sh("/usr/bin/python3", DistillStatus.tool, "scan")
+            let distill = DistillStatus.read()
+            DispatchQueue.main.async { self.distill = distill; self.distillScanning = false }
         }
     }
 
