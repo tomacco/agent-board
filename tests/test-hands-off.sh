@@ -3,7 +3,7 @@
 # Uses a private flag/log so it never touches the live switch.
 set -u
 here=${0:A:h}; root=${here:h}
-T=$(mktemp -d); export BOARD_FLAG=$T/hands-off BOARD_LOG=$T/boardd.log
+T=$(mktemp -d); export BOARD_FLAG=$T/hands-off BOARD_QUIET=$T/quiet BOARD_LOG=$T/boardd.log
 pass=0 fail=0
 ok()  { print "PASS $1"; (( ++pass )); }
 bad() { print "FAIL $1"; (( ++fail )); }
@@ -40,5 +40,22 @@ $T/uidriver 30 & U=$!; sleep 1
 kill -0 $U 2>/dev/null && ok "off again: uidriver survives" || bad "off again: uidriver killed"
 kill $U 2>/dev/null
 [[ $(hook 'say hello') == 0 ]] && ok "off again: hook allows say" || bad "off again: hook blocks say"
+
+# 5. Quiet: sound is stopped, work and input are not.
+$root/bin/boardctl quiet on test >/dev/null; sleep 0.6
+$T/uidriver 30 & U=$!; sleep 1
+kill -0 $U 2>/dev/null && ok "quiet: uidriver survives" || bad "quiet: uidriver was killed"
+/usr/bin/say -o $T/y.aiff "$(printf 'long sentence %.0s' {1..400})" & S=$!; sleep 0.8
+kill -0 $S 2>/dev/null && bad "quiet: say still alive" || ok "quiet: the system voice is killed"
+for c in 'afplay /System/Library/Sounds/Glass.aiff &' '/usr/bin/say hello' 'osascript -e "beep"'; do
+  [[ $(hook $c) == 2 ]] && ok "quiet: hook blocks: $c" || bad "quiet: hook allowed: $c"
+done
+for c in 'say hello' 'build/uidriver click 10 10' 'osascript -e "tell app \"System Events\" to keystroke \"a\""' 'git status' 'grep -r saying .'; do
+  [[ $(hook $c) == 0 ]] && ok "quiet: hook allows: $c" || bad "quiet: hook blocked: $c"
+done
+$root/bin/boardctl on test >/dev/null
+[[ $(hook 'build/uidriver click 10 10') == 2 ]] && ok "hands off wins over quiet" || bad "quiet weakened hands off"
+$root/bin/boardctl off >/dev/null; $root/bin/boardctl quiet off >/dev/null; kill $U 2>/dev/null
+[[ $(hook 'afplay x.aiff') == 0 ]] && ok "quiet off: hook allows afplay" || bad "quiet off: hook blocks afplay"
 
 print "\n$pass passed, $fail failed"; (( fail == 0 ))

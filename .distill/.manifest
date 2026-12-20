@@ -1,6 +1,6 @@
 # repo-distill manifest, consumed by check-freshness.sh. Do not hand-edit.
-sources_sha=af5992fb6986e56f2d81b45ffafa55c77fa49c37853f9e0543fd1c4486bf169a
+sources_sha=767d4563e6e1301b9c38b3f0317cca0cd19c8f634bb739954db196866abbb0d7
 agents_block_sha=7dbc958889812fb314ae05031f4a6a6269803c3c0dcaf33ffe87ccd4cbaaa183
-copilot_sha=6b60608c7bb8c1f441d9004de66059a6197a0d666e9f181115eab690499b3ff2
-rendered_repo_state=2026-10-20
+copilot_sha=ec88b904c4adfc698a33b67efada5116d68fc2bcf072072b55b2a0e39278ead2
+rendered_repo_state=2026-11-04
 adapters=AGENTS.md CLAUDE.md .github/copilot-instructions.md

@@ -33,6 +33,7 @@ struct Panel: View {
             VStack(spacing: 10) {
                 HandsOffTile(mc: mc)
                 CaffeineTile(mc: mc)
+                if let a = mc.avatar { AvatarTile(mc: mc, a: a) }
                 if let d = mc.distill { DistillTile(mc: mc, d: d) }
                 ServersTile(mc: mc)
             }
@@ -45,27 +46,59 @@ struct Panel: View {
 struct HandsOffTile: View {
     let mc: Board
     var body: some View {
-        Button { mc.toggleHandsOff() } label: {
-            Tile {
-                HStack(spacing: 12) {
-                    Glyph(symbol: mc.handsOff ? "hand.raised.fill" : "hand.raised", on: mc.handsOff, tint: .red)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(mc.handsOff ? "Hands off" : "Agents").font(.headline)
-                        Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+        Tile {
+            VStack(alignment: .leading, spacing: 10) {
+                Button { mc.toggleHandsOff() } label: {
+                    HStack(spacing: 12) {
+                        Glyph(symbol: symbol, on: mc.mode != .free, tint: mc.handsOff ? .red : .orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(title).font(.headline)
+                            Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Spacer()
                     }
-                    Spacer()
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                // Three settings, from complete freedom to no voice and no mouse.
+                HStack(spacing: 4) {
+                    chip("Free", on: mc.mode == .free, tint: .green) { mc.set(.free) }
+                    chip("Quiet", on: mc.mode == .quiet, tint: .orange) { mc.set(.quiet) }
+                        .help("Agents may work and use the mouse, but not speak or play sounds")
+                    chip("Hands off", on: mc.mode == .handsOff, tint: .red) { mc.set(.handsOff) }
+                        .help("No voice, no sound, no mouse or keyboard")
+                }
             }
         }
-        .buttonStyle(.plain)
     }
 
+    var symbol: String {
+        switch mc.mode { case .handsOff: return "hand.raised.fill"; case .quiet: return "speaker.slash.fill"; case .free: return "hand.raised" }
+    }
+    var title: String {
+        switch mc.mode { case .handsOff: return "Hands off"; case .quiet: return "Quiet"; case .free: return "Agents" }
+    }
     var subtitle: String {
         if !mc.enforcerRunning { return "Enforcer not running (run install.sh)" }
-        guard mc.handsOff else { return "May talk and use the mouse" }
-        let since = mc.handsOffSince.map { $0.formatted(date: .omitted, time: .shortened) } ?? ""
-        return "No voice, sound or mouse · since \(since)"
+        switch mc.mode {
+        case .free: return "May talk and use the mouse"
+        case .quiet: return "May work and use the mouse · no voice or sound"
+        case .handsOff:
+            let since = mc.handsOffSince.map { $0.formatted(date: .omitted, time: .shortened) } ?? ""
+            return "No voice, sound or mouse · since \(since)"
+        }
+    }
+
+    func chip(_ label: String, on: Bool, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.caption.weight(on ? .bold : .medium))
+                .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(Capsule().fill(on ? tint.opacity(0.85) : .clear))
+                .glassEffect(.regular.interactive(), in: .capsule)
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -130,6 +163,88 @@ struct CaffeineTile: View {
                 .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                 .padding(.horizontal, 10).padding(.vertical, 5)
                 .background(Capsule().fill(on ? tint : .clear))
+                .glassEffect(.regular.interactive(), in: .capsule)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// The avatar shown while an agent speaks: on or off, which one, how big, and a silent demo.
+struct AvatarTile: View {
+    let mc: Board
+    let a: AvatarStatus
+    static let sizes: [(label: String, scale: Double)] = [("S", 0.75), ("M", 1.0), ("L", 1.3)]
+
+    var body: some View {
+        Tile {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    Button { mc.avatar("--set", "avatar", a.enabled ? "off" : "on") } label: {
+                        Glyph(symbol: a.enabled ? "eye.fill" : "eye.slash", on: a.enabled, tint: .mint)
+                    }
+                    .buttonStyle(.plain)
+                    .help(a.enabled ? "Speak without showing the avatar" : "Show the avatar while speaking")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Avatar").font(.headline)
+                        Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if AvatarStatus.canConverse {
+                        Button { mc.toggleConversation() } label: {
+                            Image(systemName: mc.avatarConversing ? "mic.fill" : "mic")
+                                .foregroundStyle(mc.avatarConversing ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                                .frame(width: 28, height: 28)
+                                .background(Circle().fill(mc.avatarConversing ? Color.mint.opacity(0.85) : .clear))
+                                .glassEffect(.regular.interactive(), in: .circle)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled((mc.handsOff || mc.quiet) && !mc.avatarConversing)
+                        .help(mc.avatarConversing ? "End the conversation" : mc.handsOff ? "Off while hands off is on" : mc.quiet ? "Off while quiet is on" : "Talk with the avatar")
+                    }
+                    if AvatarStatus.canTalk {
+                        Button { mc.talkAvatar() } label: {
+                            Image(systemName: mc.avatarTalking ? "waveform" : "speaker.wave.2.fill")
+                                .frame(width: 28, height: 28).glassEffect(.regular.interactive(), in: .circle)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(mc.handsOff || mc.avatarTalking)
+                        .help(mc.handsOff ? "Off while hands off is on" : "Talking demo: the avatar speaks a few lines")
+                    }
+                    Button { mc.demoAvatar() } label: {
+                        Image(systemName: "play.fill").frame(width: 28, height: 28).glassEffect(.regular.interactive(), in: .circle)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(mc.handsOff)
+                    .help(mc.handsOff ? "Off while hands off is on" : "Show the avatar for 8 seconds, no sound")
+                }
+                WrapLayout(spacing: 4) {
+                    ForEach(a.items) { item in
+                        chip(Text(item.title), on: item.active) { mc.avatar("--use", item.id) }
+                            .help(item.kind == "3D" ? "3D model" : "Flat layers")
+                    }
+                }
+                HStack(spacing: 4) {
+                    Text("Size").font(.caption).foregroundStyle(.secondary)
+                    ForEach(Self.sizes, id: \.label) { s in
+                        chip(Text(s.label), on: abs(a.scale - s.scale) < 0.01) { mc.avatar("--set", "scale", String(s.scale)) }
+                    }
+                }
+            }
+        }
+    }
+
+    var subtitle: String {
+        guard a.enabled else { return "Hidden: voice only" }
+        return a.items.first(where: \.active).map { "\($0.title) · \($0.kind)" } ?? "None selected"
+    }
+
+    func chip<L: View>(_ label: L, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            label
+                .font(.caption.weight(on ? .bold : .medium))
+                .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(Capsule().fill(on ? Color.mint.opacity(0.85) : .clear))
                 .glassEffect(.regular.interactive(), in: .capsule)
         }
         .buttonStyle(.plain)

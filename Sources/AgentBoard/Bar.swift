@@ -80,8 +80,9 @@ struct Pill: View {
     var clawd: some View {
         HStack(spacing: 3) {
             Pixels(grid: Art.clawd, cell: 1.5, color: mc.handsOff ? .red : Art.orange)
+            // Quiet keeps the waves but dims them: it is still working, without sound.
             Pixels(grid: mc.handsOff ? Art.pause : Art.waves, cell: 1.5,
-                   color: mc.handsOff ? .red : .primary.opacity(0.7))
+                   color: mc.handsOff ? .red : mc.quiet ? .primary.opacity(0.22) : .primary.opacity(0.7))
         }
         .padding(.leading, 9).padding(.trailing, 6)
         .frame(maxHeight: .infinity)
