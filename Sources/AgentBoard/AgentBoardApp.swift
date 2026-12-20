@@ -63,12 +63,13 @@ struct DistillStatus: Decodable {
 }
 
 // The avatar that comes down while an agent speaks. It belongs to a separate tool; the board finds it through one
-// link, ~/.agent-board/avatar, and only calls its commands (--list, --settings, --use, --set, --preview).
+// link, ~/.agent-board/avatar, and only calls its commands (--list, --settings, --use, --set, --preview, --hide, --cameras).
 struct AvatarStatus: Equatable {
     struct Item: Identifiable, Hashable { let id: String; let title: String; let kind: String; let active: Bool }
     var items: [Item] = []
     var enabled = true
     var scale = 1.0
+    var tracking = false, look = false, approach = true, calibrated = false
 
     static let tool = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".agent-board/avatar/dangle").path
     // Optional: a script of the avatar tool that makes the avatar speak a short demo.
@@ -79,6 +80,18 @@ struct AvatarStatus: Equatable {
     static let conversation = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".agent-board/avatar/talk").path
     static let conversationPid = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".agent-board/avatar/talk.pid").path
     static var canConverse: Bool { FileManager.default.isExecutableFile(atPath: conversation) }
+    // Optional: the cue in which the avatar measures where the person sits, for head tracking.
+    static let calibrate = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".agent-board/avatar/calibrate").path
+    static var canCalibrate: Bool { FileManager.default.isExecutableFile(atPath: calibrate) }
+    struct Camera: Identifiable, Hashable { let name: String; let selected: Bool; var id: String { name } }
+    // Asking for the cameras starts the avatar's camera helper for a moment (it turns no camera on), so the
+    // panel asks when it opens and after a change, never on the timer.
+    static func cameras() -> [Camera] {
+        sh(tool, "--cameras").split(separator: "\n").compactMap { line in
+            let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            return f.count >= 2 ? Camera(name: f[0], selected: f[1] == "selected") : nil
+        }
+    }
     static var conversing: Bool {
         guard let s = try? String(contentsOfFile: conversationPid, encoding: .utf8), let pid = Int32(s.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
         return kill(pid, 0) == 0
@@ -97,6 +110,10 @@ struct AvatarStatus: Equatable {
             guard kv.count == 2 else { continue }
             if kv[0] == "avatar" { st.enabled = kv[1] != "off" }
             if kv[0] == "scale" { st.scale = Double(kv[1]) ?? 1 }
+            if kv[0] == "camera" { st.tracking = kv[1] == "on" }
+            if kv[0] == "look" { st.look = kv[1] == "on" }
+            if kv[0] == "approach" { st.approach = kv[1] != "off" }
+            if kv[0] == "calibrated" { st.calibrated = kv[1] == "yes" }
         }
         return st.items.isEmpty ? nil : st
     }
@@ -173,6 +190,36 @@ final class Board {
             case 3: sh(AvatarStatus.tool, args[0], args[1], args[2])
             default: return
             }
+            let avatar = AvatarStatus.read()
+            DispatchQueue.main.async { self.avatar = avatar }
+        }
+    }
+
+    var cameras: [AvatarStatus.Camera] = []
+    func refreshCameras() {
+        DispatchQueue.global().async {
+            let list = AvatarStatus.cameras()
+            DispatchQueue.main.async { self.cameras = list }
+        }
+    }
+    // Head tracking with one camera: store its name, switch tracking on, then read the list again.
+    func useCamera(_ name: String) {
+        DispatchQueue.global().async {
+            sh(AvatarStatus.tool, "--set", "camera-name", name)
+            sh(AvatarStatus.tool, "--set", "camera", "on")
+            let avatar = AvatarStatus.read(), list = AvatarStatus.cameras()
+            DispatchQueue.main.async { self.avatar = avatar; self.cameras = list }
+        }
+    }
+    // Sends away whatever avatar is on screen now. It only removes something, so it also works under hands off.
+    func hideAvatar() {
+        DispatchQueue.global().async { sh(AvatarStatus.tool, "--hide") }
+    }
+    // The avatar asks the person to look at it and measures where they sit. It speaks, so not under quiet.
+    func calibrateAvatar() {
+        guard !handsOff, !quiet else { return }
+        DispatchQueue.global().async {
+            sh(AvatarStatus.calibrate)
             let avatar = AvatarStatus.read()
             DispatchQueue.main.async { self.avatar = avatar }
         }
