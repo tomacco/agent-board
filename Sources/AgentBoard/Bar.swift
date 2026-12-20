@@ -80,8 +80,9 @@ struct Pill: View {
     var clawd: some View {
         HStack(spacing: 3) {
             Pixels(grid: Art.clawd, cell: 1.5, color: mc.handsOff ? .red : Art.orange)
+            // Quiet keeps the waves but dims them: it is still working, without sound.
             Pixels(grid: mc.handsOff ? Art.pause : Art.waves, cell: 1.5,
-                   color: mc.handsOff ? .red : .primary.opacity(0.7))
+                   color: mc.handsOff ? .red : mc.quiet ? .primary.opacity(0.22) : .primary.opacity(0.7))
         }
         .padding(.leading, 9).padding(.trailing, 6)
         .frame(maxHeight: .infinity)
@@ -165,12 +166,12 @@ struct Mug: View {
     }
 }
 
-// One S-shaped wisp above the cup: drifts up, sways and fades out on a loop.
+// One S-shaped wisp above the cup. Still on purpose: a looping animation in the menu bar redraws it
+// constantly and macOS flags the app for significant energy use. The open panel keeps the motion.
 struct Wisp: View {
     let size: CGFloat
     let color: Color
     let delay: Double
-    @State private var up = false
 
     var body: some View {
         Path { p in
@@ -180,12 +181,9 @@ struct Wisp: View {
         }
         .stroke(color, style: StrokeStyle(lineWidth: max(1, size / 14), lineCap: .round))
         .frame(width: size * 0.2, height: size * 0.38)
-        .offset(y: up ? -size * 0.42 : -size * 0.2)
-        .scaleEffect(x: up ? 1.25 : 0.9, y: 1)
-        .opacity(up ? 0 : 0.85)
-        .onAppear {
-            withAnimation(.easeOut(duration: 1.7).repeatForever(autoreverses: false).delay(delay)) { up = true }
-        }
+        .offset(y: -size * 0.2)
+        .scaleEffect(x: 0.9, y: 1)
+        .opacity(0.85)
     }
 }
 
@@ -213,6 +211,7 @@ enum Preview {
     static func show() {
         let mc = Board.shared
         mc.servers = Server.parse(sh(Board.root + "/bin/servers"))
+        mc.distill = DistillStatus.read()
         let view = VStack(alignment: .leading, spacing: 20) {
             Pill(mc: mc).scaleEffect(3, anchor: .topLeading).frame(width: 600, height: 70, alignment: .topLeading)
             Panel(mc: mc)

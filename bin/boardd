@@ -1,17 +1,23 @@
 #!/bin/zsh
 # boardd: the enforcer. Runs under launchd. While the hands-off flag exists, kills (every 0.25 s)
 # any process of this user whose name is in the block list: speech, sound cues and UI drivers.
+# While only the quiet flag exists, it kills speech and sound cues and leaves UI drivers alone.
 # Prevention for Claude Code sessions lives in hooks/hands-off-guard.sh; this catches everything else.
 FLAG=${BOARD_FLAG:-$HOME/.agent-board/hands-off}
 BLOCK=${BOARD_BLOCK:-'say|afplay|uidriver|cliclick'}
+# Quiet: the middle setting. Only sound is stopped; UI drivers keep running.
+QUIET=${BOARD_QUIET:-$HOME/.agent-board/quiet}
+QUIET_BLOCK=${BOARD_QUIET_BLOCK:-'say|afplay'}
 LOG=${BOARD_LOG:-$HOME/Library/Logs/boardd.log}
 uid=$(id -u)
+zmodload zsh/zselect  # builtin sleep: /bin/sleep would fork 4 times a second
 while true; do
-  if [[ -e $FLAG ]]; then
-    for p in $(/usr/bin/pgrep -U $uid -x "$BLOCK"); do
+  if [[ -e $FLAG || -e $QUIET ]]; then
+    [[ -e $FLAG ]] && names=$BLOCK || names=$QUIET_BLOCK
+    for p in $(/usr/bin/pgrep -U $uid -x "$names"); do
       print -r -- "$(date -u +%FT%TZ) killed $p $(/bin/ps -o comm= -p $p)" >> $LOG
       /bin/kill -9 $p 2>/dev/null
     done
   fi
-  sleep 0.25
+  zselect -t 25
 done

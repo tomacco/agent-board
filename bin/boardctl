@@ -2,13 +2,27 @@
 # boardctl: flip "hands off" for local agents. While the flag exists, boardd kills agent voice
 # and synthetic-input processes and the Claude Code hook refuses commands that would start them.
 #   boardctl on | off | toggle | status
+# Quiet is the middle setting: agents may work and use the mouse, but may not speak or play sounds.
+#   boardctl quiet on | off | toggle | status
 FLAG=${BOARD_FLAG:-$HOME/.agent-board/hands-off}
 mkdir -p ${FLAG:h}
+QUIET=${BOARD_QUIET:-$HOME/.agent-board/quiet}
+if [[ ${1:-} == quiet ]]; then
+  case ${2:-status} in
+    on)     print -r -- "$(date -u +%FT%TZ) ${3:-manual}" > $QUIET ;;
+    off)    rm -f $QUIET ;;
+    toggle) [[ -e $QUIET ]] && rm -f $QUIET || print -r -- "$(date -u +%FT%TZ) toggle" > $QUIET ;;
+    status) ;;
+    *) print -u2 "usage: boardctl quiet on|off|toggle|status"; exit 2 ;;
+  esac
+  [[ -e $QUIET ]] && echo "quiet: ON (agents may work, but not speak or play sounds)" || echo "quiet: off"
+  exit 0
+fi
 case ${1:-status} in
   on)     print -r -- "$(date -u +%FT%TZ) ${2:-manual}" > $FLAG ;;
   off)    rm -f $FLAG ;;
   toggle) [[ -e $FLAG ]] && rm -f $FLAG || print -r -- "$(date -u +%FT%TZ) toggle" > $FLAG ;;
   status) ;;
-  *) print -u2 "usage: boardctl on|off|toggle|status"; exit 2 ;;
+  *) print -u2 "usage: boardctl on|off|toggle|status | boardctl quiet on|off|toggle|status"; exit 2 ;;
 esac
 [[ -e $FLAG ]] && echo "hands-off: ON (agents may not talk or drive the mouse)" || echo "hands-off: off"

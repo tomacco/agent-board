@@ -32,18 +32,96 @@ struct Caffeine {
     let total: Int? // the -t it was started with, to show which preset is on
 }
 
+// The aura-distill auto job (distill-auto.py) writes this file on every check; the tile only reads it.
+struct DistillStatus: Decodable {
+    struct Counts: Decodable { var ready = 0, waiting = 0, trivial = 0, parked = 0, old = 0 }
+    struct Pending: Decodable { let total: Counts; let byProfile: [String: Counts] }
+    struct Run: Decodable { let started: String?; let ended: String?; let distilled, skipped, failed: Int; let costUsd: Double?; let errors: [String]? }
+    struct Current: Decodable { let profile: String; let started: String? }
+    struct Stats: Decodable { let n: Int; let total: Double; let mean, median, max: Double? }
+    struct Cost: Decodable { let n: Int; let total: Double; let mean, median, max: Double?; let byProfile: [String: Stats]? }
+    struct Totals: Decodable { let since: String?; let distilled, skipped, failed: Int; let costUsd: Double; let cost: Cost? }
+    let state: String
+    let updated: String?
+    let nextCheck: String?
+    let pending: Pending?
+    let lastRun: Run?
+    let current: Current?
+    let totals: Totals?
+
+    static let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".aura-distill/data/auto")
+    static let tool = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".aura-distill/tools/distill-auto.py").path
+
+    static func read() -> DistillStatus? {
+        guard let data = try? Data(contentsOf: dir.appendingPathComponent("status.json")) else { return nil }
+        let d = JSONDecoder()
+        d.keyDecodingStrategy = .convertFromSnakeCase
+        return try? d.decode(DistillStatus.self, from: data)
+    }
+
+    static func date(_ s: String?) -> Date? { s.flatMap { ISO8601DateFormatter().date(from: $0) } }
+}
+
+// The avatar that comes down while an agent speaks. It belongs to a separate tool; the board finds it through one
+// link, ~/.agent-board/avatar, and only calls its commands (--list, --settings, --use, --set, --preview).
+struct AvatarStatus: Equatable {
+    struct Item: Identifiable, Hashable { let id: String; let title: String; let kind: String; let active: Bool }
+    var items: [Item] = []
+    var enabled = true
+    var scale = 1.0
+
+    static let tool = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".agent-board/avatar/dangle").path
+    // Optional: a script of the avatar tool that makes the avatar speak a short demo.
+    static let talk = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".agent-board/avatar/demo").path
+    static var canTalk: Bool { FileManager.default.isExecutableFile(atPath: talk) }
+    // Optional: a program of the avatar tool that holds a spoken conversation. `conversation` starts one,
+    // `conversation --stop` ends it, and its pid file says whether one is running.
+    static let conversation = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".agent-board/avatar/talk").path
+    static let conversationPid = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".agent-board/avatar/talk.pid").path
+    static var canConverse: Bool { FileManager.default.isExecutableFile(atPath: conversation) }
+    static var conversing: Bool {
+        guard let s = try? String(contentsOfFile: conversationPid, encoding: .utf8), let pid = Int32(s.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
+        return kill(pid, 0) == 0
+    }
+
+    static func read() -> AvatarStatus? {
+        guard FileManager.default.isExecutableFile(atPath: tool) else { return nil }
+        var st = AvatarStatus()
+        for line in sh(tool, "--list").split(separator: "\n") {
+            let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            guard f.count >= 4 else { continue }
+            st.items.append(Item(id: f[0], title: f[1], kind: f[2], active: f[3] == "active"))
+        }
+        for pair in sh(tool, "--settings").split(separator: "\t") {
+            let kv = pair.split(separator: "=", maxSplits: 1).map(String.init)
+            guard kv.count == 2 else { continue }
+            if kv[0] == "avatar" { st.enabled = kv[1] != "off" }
+            if kv[0] == "scale" { st.scale = Double(kv[1]) ?? 1 }
+        }
+        return st.items.isEmpty ? nil : st
+    }
+}
+
 @Observable
 final class Board {
     static let shared = Board()
     static let root = Bundle.main.object(forInfoDictionaryKey: "BoardRoot") as? String
         ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("git/github.com/tomacco/agent-board").path
     static let flag = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".agent-board/hands-off")
+    // The middle setting: agents may work and use the mouse, but may not speak or play sounds.
+    static let quietFlag = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".agent-board/quiet")
+    enum Mode { case free, quiet, handsOff }
 
     var handsOff = false
+    var quiet = false
+    var mode: Mode { handsOff ? .handsOff : quiet ? .quiet : .free }
     var handsOffSince: Date?
     var enforcerRunning = true
     var caffeine: Caffeine?
     var servers: [Server] = []
+    var distill: DistillStatus?
+    var distillScanning = false
+    var avatar: AvatarStatus?
     private var timer: Timer?
     private var serverTimer: Timer?
 
@@ -59,8 +137,10 @@ final class Board {
         let attrs = try? FileManager.default.attributesOfItem(atPath: Self.flag.path)
         handsOff = attrs != nil
         handsOffSince = attrs?[.creationDate] as? Date
+        quiet = FileManager.default.fileExists(atPath: Self.quietFlag.path)
         enforcerRunning = !sh("/usr/bin/pgrep", "-f", "bin/boardd").isEmpty
         caffeine = Self.readCaffeine()
+        if avatar != nil { avatarConversing = AvatarStatus.conversing }
     }
 
     // macOS has no prompt for Full Disk Access, so take the person to the one toggle: the settings pane,
@@ -69,8 +149,79 @@ final class Board {
         let script = Self.root + "/bin/servers"
         DispatchQueue.global().async {
             let rows = Server.parse(sh(script))
-            DispatchQueue.main.async { self.servers = rows }
+            let distill = DistillStatus.read()
+            let avatar = AvatarStatus.read()
+            DispatchQueue.main.async { self.servers = rows; self.distill = distill; self.avatar = avatar }
         }
+    }
+
+    // Rescan on demand (the job itself rescans every hour). The scan only reads transcripts.
+    func rescanDistill() {
+        distillScanning = true
+        DispatchQueue.global().async {
+            _ = sh("/usr/bin/python3", DistillStatus.tool, "scan")
+            let distill = DistillStatus.read()
+            DispatchQueue.main.async { self.distill = distill; self.distillScanning = false }
+        }
+    }
+
+    // Every avatar control is one command of the avatar tool, then a fresh read of its state.
+    func avatar(_ args: String...) {
+        DispatchQueue.global().async {
+            switch args.count {
+            case 2: sh(AvatarStatus.tool, args[0], args[1])
+            case 3: sh(AvatarStatus.tool, args[0], args[1], args[2])
+            default: return
+            }
+            let avatar = AvatarStatus.read()
+            DispatchQueue.main.async { self.avatar = avatar }
+        }
+    }
+
+    // A silent look at the active avatar. It draws on screen, so it stays off while hands off is on.
+    func demoAvatar() {
+        guard !handsOff else { return }
+        DispatchQueue.global().async { sh(AvatarStatus.tool, "--preview", "8") }
+    }
+
+    // The same with the voice. It speaks, so it also stays off while hands off is on; boardd would cut it anyway.
+    var avatarTalking = false
+    var avatarConversing = false
+    func talkAvatar() {
+        guard !handsOff, !avatarTalking else { return }
+        avatarTalking = true
+        DispatchQueue.global().async {
+            sh(AvatarStatus.talk)
+            DispatchQueue.main.async { self.avatarTalking = false }
+        }
+    }
+
+    // Start or end a spoken conversation with the avatar. It listens and speaks, so it cannot start while hands
+    // off is on; turning hands off on ends it (the conversation program watches the flag itself).
+    func toggleConversation() {
+        if avatarConversing {
+            DispatchQueue.global().async { sh(AvatarStatus.conversation, "--stop") }
+        } else {
+            guard !handsOff, !quiet else { return }
+            avatarConversing = true
+            DispatchQueue.global().async {
+                sh(AvatarStatus.conversation)
+                DispatchQueue.main.async { self.avatarConversing = AvatarStatus.conversing }
+            }
+        }
+    }
+
+    // One of three settings. Like hands off, the panel only writes or removes flags; boardd and the hook enforce.
+    func set(_ m: Mode) {
+        if (m == .handsOff) != handsOff { toggleHandsOff() }
+        if m == .quiet {
+            try? FileManager.default.createDirectory(at: Self.quietFlag.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? "\(ISO8601DateFormatter().string(from: Date())) panel\n".write(to: Self.quietFlag, atomically: true, encoding: .utf8)
+            _ = sh("/usr/bin/pkill", "-9", "-U", "\(getuid())", "-x", "say|afplay")     // silence now
+        } else {
+            try? FileManager.default.removeItem(at: Self.quietFlag)
+        }
+        refreshFast()
     }
 
     func toggleHandsOff() {

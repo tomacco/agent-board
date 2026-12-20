@@ -33,6 +33,8 @@ struct Panel: View {
             VStack(spacing: 10) {
                 HandsOffTile(mc: mc)
                 CaffeineTile(mc: mc)
+                if let a = mc.avatar { AvatarTile(mc: mc, a: a) }
+                if let d = mc.distill { DistillTile(mc: mc, d: d) }
                 ServersTile(mc: mc)
             }
         }
@@ -44,27 +46,59 @@ struct Panel: View {
 struct HandsOffTile: View {
     let mc: Board
     var body: some View {
-        Button { mc.toggleHandsOff() } label: {
-            Tile {
-                HStack(spacing: 12) {
-                    Glyph(symbol: mc.handsOff ? "hand.raised.fill" : "hand.raised", on: mc.handsOff, tint: .red)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(mc.handsOff ? "Hands off" : "Agents").font(.headline)
-                        Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+        Tile {
+            VStack(alignment: .leading, spacing: 10) {
+                Button { mc.toggleHandsOff() } label: {
+                    HStack(spacing: 12) {
+                        Glyph(symbol: symbol, on: mc.mode != .free, tint: mc.handsOff ? .red : .orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(title).font(.headline)
+                            Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Spacer()
                     }
-                    Spacer()
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                // Three settings, from complete freedom to no voice and no mouse.
+                HStack(spacing: 4) {
+                    chip("Free", on: mc.mode == .free, tint: .green) { mc.set(.free) }
+                    chip("Quiet", on: mc.mode == .quiet, tint: .orange) { mc.set(.quiet) }
+                        .help("Agents may work and use the mouse, but not speak or play sounds")
+                    chip("Hands off", on: mc.mode == .handsOff, tint: .red) { mc.set(.handsOff) }
+                        .help("No voice, no sound, no mouse or keyboard")
+                }
             }
         }
-        .buttonStyle(.plain)
     }
 
+    var symbol: String {
+        switch mc.mode { case .handsOff: return "hand.raised.fill"; case .quiet: return "speaker.slash.fill"; case .free: return "hand.raised" }
+    }
+    var title: String {
+        switch mc.mode { case .handsOff: return "Hands off"; case .quiet: return "Quiet"; case .free: return "Agents" }
+    }
     var subtitle: String {
         if !mc.enforcerRunning { return "Enforcer not running (run install.sh)" }
-        guard mc.handsOff else { return "May talk and use the mouse" }
-        let since = mc.handsOffSince.map { $0.formatted(date: .omitted, time: .shortened) } ?? ""
-        return "No voice, sound or mouse · since \(since)"
+        switch mc.mode {
+        case .free: return "May talk and use the mouse"
+        case .quiet: return "May work and use the mouse · no voice or sound"
+        case .handsOff:
+            let since = mc.handsOffSince.map { $0.formatted(date: .omitted, time: .shortened) } ?? ""
+            return "No voice, sound or mouse · since \(since)"
+        }
+    }
+
+    func chip(_ label: String, on: Bool, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.caption.weight(on ? .bold : .medium))
+                .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(Capsule().fill(on ? tint.opacity(0.85) : .clear))
+                .glassEffect(.regular.interactive(), in: .capsule)
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -135,6 +169,88 @@ struct CaffeineTile: View {
     }
 }
 
+// The avatar shown while an agent speaks: on or off, which one, how big, and a silent demo.
+struct AvatarTile: View {
+    let mc: Board
+    let a: AvatarStatus
+    static let sizes: [(label: String, scale: Double)] = [("S", 0.75), ("M", 1.0), ("L", 1.3)]
+
+    var body: some View {
+        Tile {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    Button { mc.avatar("--set", "avatar", a.enabled ? "off" : "on") } label: {
+                        Glyph(symbol: a.enabled ? "eye.fill" : "eye.slash", on: a.enabled, tint: .mint)
+                    }
+                    .buttonStyle(.plain)
+                    .help(a.enabled ? "Speak without showing the avatar" : "Show the avatar while speaking")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Avatar").font(.headline)
+                        Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if AvatarStatus.canConverse {
+                        Button { mc.toggleConversation() } label: {
+                            Image(systemName: mc.avatarConversing ? "mic.fill" : "mic")
+                                .foregroundStyle(mc.avatarConversing ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                                .frame(width: 28, height: 28)
+                                .background(Circle().fill(mc.avatarConversing ? Color.mint.opacity(0.85) : .clear))
+                                .glassEffect(.regular.interactive(), in: .circle)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled((mc.handsOff || mc.quiet) && !mc.avatarConversing)
+                        .help(mc.avatarConversing ? "End the conversation" : mc.handsOff ? "Off while hands off is on" : mc.quiet ? "Off while quiet is on" : "Talk with the avatar")
+                    }
+                    if AvatarStatus.canTalk {
+                        Button { mc.talkAvatar() } label: {
+                            Image(systemName: mc.avatarTalking ? "waveform" : "speaker.wave.2.fill")
+                                .frame(width: 28, height: 28).glassEffect(.regular.interactive(), in: .circle)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(mc.handsOff || mc.avatarTalking)
+                        .help(mc.handsOff ? "Off while hands off is on" : "Talking demo: the avatar speaks a few lines")
+                    }
+                    Button { mc.demoAvatar() } label: {
+                        Image(systemName: "play.fill").frame(width: 28, height: 28).glassEffect(.regular.interactive(), in: .circle)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(mc.handsOff)
+                    .help(mc.handsOff ? "Off while hands off is on" : "Show the avatar for 8 seconds, no sound")
+                }
+                WrapLayout(spacing: 4) {
+                    ForEach(a.items) { item in
+                        chip(Text(item.title), on: item.active) { mc.avatar("--use", item.id) }
+                            .help(item.kind == "3D" ? "3D model" : "Flat layers")
+                    }
+                }
+                HStack(spacing: 4) {
+                    Text("Size").font(.caption).foregroundStyle(.secondary)
+                    ForEach(Self.sizes, id: \.label) { s in
+                        chip(Text(s.label), on: abs(a.scale - s.scale) < 0.01) { mc.avatar("--set", "scale", String(s.scale)) }
+                    }
+                }
+            }
+        }
+    }
+
+    var subtitle: String {
+        guard a.enabled else { return "Hidden: voice only" }
+        return a.items.first(where: \.active).map { "\($0.title) · \($0.kind)" } ?? "None selected"
+    }
+
+    func chip<L: View>(_ label: L, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            label
+                .font(.caption.weight(on ? .bold : .medium))
+                .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(Capsule().fill(on ? Color.mint.opacity(0.85) : .clear))
+                .glassEffect(.regular.interactive(), in: .capsule)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 // Soft vapor puffs that rise off the glass circle while caffeinate runs.
 struct Vapor: View {
     let tint: Color
@@ -164,8 +280,113 @@ struct Puff: View {
     }
 }
 
+// The aura-distill auto job: what it did last and what is waiting. Read-only; the job runs from launchd.
+struct DistillTile: View {
+    let mc: Board
+    let d: DistillStatus
+
+    var running: Bool {
+        // A crashed job can leave "running" behind; past its own time budget it is not running anymore.
+        d.state == "running" && (DistillStatus.date(d.updated).map { Date().timeIntervalSince($0) < 3600 } ?? false)
+    }
+    var trouble: Bool { (d.pending?.total.parked ?? 0) > 0 || (d.lastRun?.failed ?? 0) > 0 }
+
+    var body: some View {
+        Tile {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) {
+                    Glyph(symbol: trouble ? "exclamationmark.triangle" : "books.vertical", on: running || trouble,
+                          tint: trouble ? .red : .accentColor)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Distill").font(.headline)
+                        Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer()
+                    Button { mc.rescanDistill() } label: { Image(systemName: "arrow.clockwise") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary).disabled(mc.distillScanning)
+                        .help("Rescan transcripts")
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { NSWorkspace.shared.open(DistillStatus.dir) }
+                .help("Open the job's runs and logs")
+                if let p = d.pending {
+                    // Pending = will be distilled: ready now, or waiting for the conversation to go quiet.
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(verbatim: "\(p.total.ready + p.total.waiting)").font(.title2.weight(.semibold).monospacedDigit())
+                        Text("pending").font(.callout)
+                        Spacer(minLength: 4)
+                        Text("\(p.total.ready) ready · \(p.total.waiting) still active").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .help(profiles(p))
+                }
+                if let c = d.totals?.cost, c.n > 0, let median = c.median, let mean = c.mean {
+                    line("dollarsign.circle", "median \(money(median)) · avg \(money(mean)) per run",
+                         "\(c.n) runs · \(money(c.total))")
+                        .help(costHelp(c))
+                }
+                if let n = d.pending?.total.parked, n > 0 {
+                    line("exclamationmark.octagon", "\(n) parked after repeated failures", "needs a look").foregroundStyle(.red)
+                }
+                if let e = d.lastRun?.errors?.first, (d.lastRun?.failed ?? 0) > 0 {
+                    line("xmark.circle", e, nil).foregroundStyle(.red)
+                }
+                if let t = d.totals, t.since != nil {
+                    line("sum", "\(t.distilled) distilled · \(t.skipped) skipped · \(t.failed) failed",
+                         DistillStatus.date(t.since).map { "since " + $0.formatted(.dateTime.day().month()) })
+                }
+            }
+        }
+    }
+
+    var subtitle: String {
+        if running, let c = d.current {
+            return "Distilling a \(c.profile == "se" ? "claude-se" : "claude") conversation"
+        }
+        var parts: [String] = []
+        if let r = d.lastRun, let end = DistillStatus.date(r.ended) {
+            parts.append("Last run \(when(end)): \(r.distilled) distilled" + (r.failed > 0 ? ", \(r.failed) failed" : ""))
+        } else {
+            parts.append("No run yet")
+        }
+        if let next = DistillStatus.date(d.nextCheck), next > Date() { parts.append("next \(when(next))") }
+        return parts.joined(separator: " · ")
+    }
+
+    func profiles(_ p: DistillStatus.Pending) -> String {
+        func n(_ k: String) -> Int { (p.byProfile[k]?.ready ?? 0) + (p.byProfile[k]?.waiting ?? 0) }
+        return "Pending: claude-se \(n("se")) · claude \(n("personal"))"
+    }
+
+    // claude-se is gateway spend; claude is the CLI's figure for the Anthropic login, not a bill.
+    func costHelp(_ c: DistillStatus.Cost) -> String {
+        let rows = [("se", "claude-se"), ("personal", "claude")].compactMap { key, name -> String? in
+            guard let s = c.byProfile?[key], s.n > 0, let med = s.median, let avg = s.mean else { return nil }
+            return "\(name): \(s.n) runs, median \(money(med)), avg \(money(avg)), max \(money(s.max ?? 0)), total \(money(s.total))"
+        }
+        return (rows + ["claude is the CLI's cost figure on the Anthropic login, not a bill"]).joined(separator: "\n")
+    }
+
+    func line(_ symbol: String, _ text: String, _ detail: String?) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol).font(.caption).frame(width: 16)
+            Text(text).font(.callout).lineLimit(1)
+            Spacer(minLength: 4)
+            if let detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+        }
+    }
+
+    func when(_ date: Date) -> String {
+        Calendar.current.isDateInToday(date) ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+    }
+
+    func money(_ usd: Double) -> String { String(format: "$%.2f", usd) }
+}
+
 struct ServersTile: View {
     let mc: Board
+    @State private var open: Set<String> = []
+    @State private var listHeight: CGFloat = 0
 
     // One row per project; a project often serves several ports (a deck build spawns many).
     var groups: [(name: String, servers: [Server])] {
@@ -185,7 +406,14 @@ struct ServersTile: View {
                 if mc.servers.isEmpty {
                     Text("Nothing served from ~").font(.subheadline).foregroundStyle(.secondary)
                 }
-                ForEach(groups, id: \.name) { g in row(g.name, g.servers) }
+                // Projects start collapsed; past ~360pt the list scrolls instead of growing off screen.
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(groups, id: \.name) { g in row(g.name, g.servers) }
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
+                }
+                .frame(height: min(listHeight, 360))
                 if !mc.servers.isEmpty {
                     Text("Click a port to open · right-click to stop").font(.caption2).foregroundStyle(.tertiary)
                 }
@@ -195,14 +423,22 @@ struct ServersTile: View {
 
     func row(_ name: String, _ servers: [Server]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text(name).font(.callout.weight(.medium)).lineLimit(1)
-                if let t = servers.first(where: { !$0.title.isEmpty })?.title {
-                    Text(t).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Button { if open.contains(name) { open.remove(name) } else { open.insert(name) } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(open.contains(name) ? 90 : 0))
+                    Text(name).font(.callout.weight(.medium)).lineLimit(1)
+                    if let t = servers.first(where: { !$0.title.isEmpty })?.title {
+                        Text(t).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer()
+                    Text(verbatim: "\(servers.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .help(servers[0].cwd.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-            FlowRow(servers) { s in
+            if open.contains(name) { FlowRow(servers) { s in
                 Button { NSWorkspace.shared.open(URL(string: "http://localhost:\(s.port)")!) } label: {
                     Text(verbatim: ":\(s.port)").font(.system(.caption, design: .monospaced))
                         .padding(.horizontal, 8).padding(.vertical, 3)
@@ -211,7 +447,7 @@ struct ServersTile: View {
                 .buttonStyle(.plain)
                 .help(s.title.isEmpty ? s.cmd : s.title)
                 .contextMenu { Button("Stop \(s.cmd) (pid \(s.pid))") { mc.kill(s) } }
-            }
+            } }
         }
         .padding(.vertical, 2)
     }
