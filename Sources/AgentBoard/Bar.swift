@@ -46,6 +46,7 @@ final class BarItem: NSObject, NSApplicationDelegate {
             popover.performClose(nil)
         } else {
             Board.shared.refreshServers()
+            Board.shared.refreshCameras()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
         }
@@ -212,6 +213,8 @@ enum Preview {
         let mc = Board.shared
         mc.servers = Server.parse(sh(Board.root + "/bin/servers"))
         mc.distill = DistillStatus.read()
+        mc.avatar = AvatarStatus.read()
+        mc.cameras = AvatarStatus.cameras()
         let view = VStack(alignment: .leading, spacing: 20) {
             Pill(mc: mc).scaleEffect(3, anchor: .topLeading).frame(width: 600, height: 70, alignment: .topLeading)
             Panel(mc: mc)

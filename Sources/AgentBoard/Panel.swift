@@ -216,6 +216,11 @@ struct AvatarTile: View {
                     .buttonStyle(.plain)
                     .disabled(mc.handsOff)
                     .help(mc.handsOff ? "Off while hands off is on" : "Show the avatar for 8 seconds, no sound")
+                    Button { mc.hideAvatar() } label: {
+                        Image(systemName: "arrow.up.to.line").frame(width: 28, height: 28).glassEffect(.regular.interactive(), in: .circle)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Send away the avatar that is on screen now")
                 }
                 WrapLayout(spacing: 4) {
                     ForEach(a.items) { item in
@@ -227,6 +232,30 @@ struct AvatarTile: View {
                     Text("Size").font(.caption).foregroundStyle(.secondary)
                     ForEach(Self.sizes, id: \.label) { s in
                         chip(Text(s.label), on: abs(a.scale - s.scale) < 0.01) { mc.avatar("--set", "scale", String(s.scale)) }
+                    }
+                }
+                if !mc.cameras.isEmpty {
+                    WrapLayout(spacing: 4) {
+                        Text("Camera").font(.caption).foregroundStyle(.secondary).padding(.vertical, 5)
+                        chip(Text("Off"), on: !a.tracking) { mc.avatar("--set", "camera", "off") }
+                            .help("The avatar does not follow your head")
+                        ForEach(mc.cameras) { cam in
+                            chip(Text(cam.name), on: a.tracking && cam.selected) { mc.useCamera(cam.name) }
+                                .help("Follow your head with this camera")
+                        }
+                    }
+                    if a.tracking {
+                        WrapLayout(spacing: 4) {
+                            chip(Text("Comes closer"), on: a.approach) { mc.avatar("--set", "approach", a.approach ? "off" : "on") }
+                                .help("The avatar comes closer when you move away from the screen")
+                            chip(Text("Looks when asked"), on: a.look) { mc.avatar("--set", "look", a.look ? "off" : "on") }
+                                .help("In a conversation the avatar may take one picture when you ask it to look. The picture goes to the model.")
+                            if AvatarStatus.canCalibrate {
+                                chip(Text(a.calibrated ? "Calibrate again" : "Calibrate"), on: false) { mc.calibrateAvatar() }
+                                    .disabled(mc.handsOff || mc.quiet)
+                                    .help("The avatar asks you to look at it and measures where you sit. Do it after a change of camera or seat.")
+                            }
+                        }
                     }
                 }
             }
